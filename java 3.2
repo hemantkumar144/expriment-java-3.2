@@ -1,0 +1,193 @@
+// File: Application.java
+// Demonstrates Dependency Injection, Hibernate CRUD, and Transaction Management
+
+package com.nimbus.fullapp;
+
+import jakarta.persistence.*;
+import org.hibernate.*;
+import org.hibernate.cfg.Configuration;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.*;
+import org.springframework.stereotype.Repository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.annotation.Transactional;
+import javax.sql.DataSource;
+import com.zaxxer.hikari.HikariDataSource;
+
+// ===================== ENTITY CLASSES =========================
+
+@Entity
+@Table(name = "students")
+class Student {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private int id;
+
+    private String name;
+    private String course;
+    private double marks;
+
+    public Student() {}
+    public Student(String name, String course, double marks) {
+        this.name = name;
+        this.course = course;
+        this.marks = marks;
+    }
+
+    // Getters and Setters
+    public int getId() { return id; }
+    public String getName() { return name; }
+    public String getCourse() { return course; }
+    public double getMarks() { return marks; }
+    public void setMarks(double marks) { this.marks = marks; }
+
+    @Override
+    public String toString() {
+        return "Student [id=" + id + ", name=" + name + ", course=" + course + ", marks=" + marks + "]";
+    }
+}
+
+@Entity
+@Table(name = "accounts")
+class Account {
+    @Id
+    private int accountId;
+    private String holderName;
+    private double balance;
+
+    public Account() {}
+    public Account(int accountId, String holderName, double balance) {
+        this.accountId = accountId;
+        this.holderName = holderName;
+        this.balance = balance;
+    }
+
+    public int getAccountId() { return accountId; }
+    public String getHolderName() { return holderName; }
+    public double getBalance() { return balance; }
+    public void setBalance(double balance) { this.balance = balance; }
+
+    @Override
+    public String toString() {
+        return "Account [accountId=" + accountId + ", holder=" + holderName + ", balance=" + balance + "]";
+    }
+}
+
+// ===================== DAO CLASSES =========================
+
+@Repository
+class StudentDAO {
+    @Autowired
+    private SessionFactory sessionFactory;
+
+    @Transactional
+    public void addStudent(Student s) {
+        sessionFactory.getCurrentSession().save(s);
+        System.out.println("Student added: " + s);
+    }
+
+    @Transactional
+    public void listStudents() {
+        var list = sessionFactory.getCurrentSession().createQuery("from Student", Student.class).list();
+        list.forEach(System.out::println);
+    }
+}
+
+@Repository
+class AccountDAO {
+    @Autowired
+    private SessionFactory sessionFactory;
+
+    public Account findAccount(int id) {
+        return sessionFactory.getCurrentSession().get(Account.class, id);
+    }
+
+    public void updateAccount(Account acc) {
+        sessionFactory.getCurrentSession().update(acc);
+    }
+}
+
+// ===================== SERVICE CLASSES =========================
+
+@Service
+class BankService {
+    @Autowired
+    private AccountDAO accountDAO;
+
+    @Transactional
+    public void transferMoney(int fromId, int toId, double amount) {
+        Account from = accountDAO.findAccount(fromId);
+        Account to = accountDAO.findAccount(toId);
+
+        if (from == null || to == null) throw new RuntimeException("Account not found!");
+        if (from.getBalance() < amount) throw new RuntimeException("Insufficient funds!");
+
+        from.setBalance(from.getBalance() - amount);
+        to.setBalance(to.getBalance() + amount);
+
+        accountDAO.updateAccount(from);
+        accountDAO.updateAccount(to);
+
+        System.out.println("✅ Transaction Successful: " + amount + " transferred from " +
+                from.getHolderName() + " to " + to.getHolderName());
+    }
+}
+
+// ===================== CONFIGURATION =========================
+
+@Configuration
+@ComponentScan(basePackages = "com.nimbus.fullapp")
+@EnableTransactionManagement
+class AppConfig {
+
+    @Bean
+    public DataSource dataSource() {
+        HikariDataSource ds = new HikariDataSource();
+        ds.setJdbcUrl("jdbc:mysql://localhost:3306/nimbus_db");
+        ds.setUsername("root");
+        ds.setPassword("yourpassword");
+        ds.setDriverClassName("com.mysql.cj.jdbc.Driver");
+        return ds;
+    }
+
+    @Bean
+    public SessionFactory sessionFactory() {
+        return new Configuration()
+                .addAnnotatedClass(Student.class)
+                .addAnnotatedClass(Account.class)
+                .setProperty("hibernate.dialect", "org.hibernate.dialect.MySQL8Dialect")
+                .setProperty("hibernate.hbm2ddl.auto", "update")
+                .setProperty("hibernate.show_sql", "true")
+                .setProperty("hibernate.current_session_context_class", "thread")
+                .buildSessionFactory();
+    }
+}
+
+// ===================== MAIN APPLICATION =========================
+
+public class Application {
+    public static void main(String[] args) {
+        AnnotationConfigApplicationContext context =
+                new AnnotationConfigApplicationContext(AppConfig.class);
+
+        StudentDAO studentDAO = context.getBean(StudentDAO.class);
+        BankService bankService = context.getBean(BankService.class);
+
+        // --- Demonstrate Dependency Injection & CRUD ---
+        System.out.println("\n=== Hibernate CRUD Demo ===");
+        studentDAO.addStudent(new Student("Riya Sharma", "Java", 88.5));
+        studentDAO.addStudent(new Student("Arjun Verma", "Spring", 91.2));
+        studentDAO.listStudents();
+
+        // --- Demonstrate Transaction Management ---
+        System.out.println("\n=== Transaction Management Demo ===");
+        try {
+            bankService.transferMoney(101, 102, 500.00);
+        } catch (Exception e) {
+            System.out.println("❌ Transaction Failed: " + e.getMessage());
+        }
+
+        context.close();
+    }
+}
